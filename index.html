@@ -111,14 +111,13 @@
             const textoRespuesta = data.respuesta || data.response || data.texto || "Gracias por comunicarte.";
             const htmlRespuesta = marked.parse(textoRespuesta);
 
-            tempBotMsg.innerHTML = `
-                <div class="bot-content">${htmlRespuesta}</div>
+            const pulgares = data.mensaje_id ? `
                 <div style="margin-top: 8px; font-size: 13px; display: flex; gap: 12px; justify-content: flex-end; border-top: 1px solid #dcdcdc; padding-top: 5px;" id="rate-container-${data.mensaje_id}">
                     <span style="color:#666; font-size:11px; margin-right:auto; align-self:center;">¿Te sirvió la respuesta?</span>
                     <button onclick="enviarFeedback(${data.mensaje_id}, 1)" style="background:none; border:none; cursor:pointer; font-size:16px;">👍</button>
                     <button onclick="enviarFeedback(${data.mensaje_id}, -1)" style="background:none; border:none; cursor:pointer; font-size:16px;">👎</button>
-                </div>
-            `;
+                </div>` : '';
+            tempBotMsg.innerHTML = `<div class="bot-content">${htmlRespuesta}</div>${pulgares}`;
         } catch (error) {
             console.error(error);
             tempBotMsg.innerText = "⚠️ Error de conexión con el servidor.";

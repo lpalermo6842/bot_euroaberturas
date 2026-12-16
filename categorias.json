@@ -1,5 +1,9 @@
 {
   "Presupuestos": ["presupuesto", "cotiza", "precio", "cuanto sale", "cuanto cuesta", "cuanto vale", "costo", "valor de"],
   "Recambio": ["recambio", "repuesto", "reposicion", "reparar", "reparacion", "arreglo", "arreglar", "service", "cambiar el vidrio", "cambiar vidrio"],
+  "Reclamos y posventa": ["reclamo", "no cierra", "no abre", "se rompio", "roto", "rota", "falla", "filtra", "entra agua", "garantia", "colocacion", "colocaron", "instalaron"],
+  "Persianas": ["persiana", "cortina", "motorizad", "cajon"],
+  "Mosquiteros": ["mosquitero"],
+  "Puertas": ["puerta"],
   "Pisos": ["piso", "laminado", "flotante", "vinilico", "deck", "zocalo"]
 }

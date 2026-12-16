@@ -428,6 +428,11 @@
                 if (data.status === 'ok') {
                     chatsCargados = data.chats || [];
                     renderizarListaChats();
+                    const pedido = new URLSearchParams(location.search).get('chat');
+                    if (pedido && !activeSessionId) {
+                        const c = chatsCargados.find(x => x.session_id === pedido);
+                        if (c) seleccionarChat(c.session_id, c.estado_bot);
+                    }
                 }
             } catch(e){}
         }
@@ -463,7 +468,7 @@
 
             container.innerHTML = '';
             filtrados.forEach(c => {
-                const tituloDisplay = c.nombre_cliente ? `${c.nombre_cliente}` : c.session_id;
+                const tituloDisplay = escHtml(c.nombre_cliente || c.session_id);
                 const isActive = c.session_id === activeSessionId;
                 const esNuevo = (c.estado_atencion === 'nuevo');
 
@@ -483,8 +488,8 @@
                             ${(c.estado_atencion||'nuevo').toUpperCase()}
                         </span>
                     </div>
-                    ${c.nombre_cliente ? `<div class="text-[10px] text-gray-400">${c.session_id}</div>` : ''}
-                    ${c.etiquetas ? `<div class="text-[9px] text-red-600 font-semibold truncate">🏷️ ${c.etiquetas}</div>` : ''}
+                    ${c.nombre_cliente ? `<div class="text-[10px] text-gray-400">${escHtml(c.session_id)}</div>` : ''}
+                    ${c.etiquetas ? `<div class="text-[9px] text-red-600 font-semibold truncate">🏷️ ${escHtml(c.etiquetas)}</div>` : ''}
                     <div class="flex items-center justify-between gap-2">
                         <p class="text-xs ${esNuevo ? 'text-gray-900 font-semibold' : 'text-gray-500'} truncate">${previewTexto(c.ultimo_mensaje) || 'Sin mensajes'}</p>
                         <span class="text-[10px] shrink-0 ${esNuevo ? 'text-amber-700 font-bold' : 'text-gray-400'}">${horaLista(c.ultima_actividad)}</span>
@@ -580,7 +585,7 @@
             renderizarListaChats();
 
             try {
-                const res = await fetch(`${API_BASE}/chat/${sessionId}`);
+                const res = await fetch(`${API_BASE}/chat/${encodeURIComponent(sessionId)}`);
                 const data = await res.json();
                 const feed = document.getElementById('chat-feed');
                 feed.innerHTML = '';

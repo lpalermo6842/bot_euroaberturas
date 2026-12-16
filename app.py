@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import re
 import json
 import os
@@ -27,6 +28,48 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# --- LOGIN DEL PANEL ---
+# Hoy el panel, el tablero y sus APIs (chats con nombres y telefonos, enviar mensajes por WhatsApp)
+# quedan abiertos a cualquiera que tenga la URL. Con ADMIN_USER y ADMIN_PASS en .env se protegen.
+import secrets
+from fastapi.responses import Response
+
+ADMIN_USER = os.getenv("ADMIN_USER", "admin")
+ADMIN_PASS = os.getenv("ADMIN_PASS", "")
+_PREFIJO = "/bot_euroaberturas"
+_PUBLICAS_GET = {"/", "/index.html"}
+_PUBLICAS_POST = {
+    "/", "/index.html", "/api/motor-ia", "/motor-ia", "/chat", "/api/chat", "",
+    "/api/motor-ia/feedback", "/feedback", "/motor-ia/feedback",
+}
+
+def _ruta_publica(metodo, ruta):
+    if ruta.startswith(_PREFIJO):
+        ruta = ruta[len(_PREFIJO):]
+    if ruta.startswith("/webhook"):
+        return True
+    sin_barra = ruta.rstrip("/") if ruta != "/" else ruta
+    if metodo == "GET" and ruta in _PUBLICAS_GET:
+        return True
+    if metodo == "POST" and (ruta in _PUBLICAS_POST or sin_barra in _PUBLICAS_POST):
+        return True
+    return metodo == "OPTIONS"
+
+@app.middleware("http")
+async def login_panel(request: Request, call_next):
+    if not ADMIN_PASS or _ruta_publica(request.method, request.url.path):
+        return await call_next(request)
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("basic "):
+        try:
+            usuario, _, clave = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+            if secrets.compare_digest(usuario, ADMIN_USER) and secrets.compare_digest(clave, ADMIN_PASS):
+                return await call_next(request)
+        except Exception:
+            pass
+    return Response("Acceso restringido", status_code=401,
+                    headers={"WWW-Authenticate": 'Basic realm="Panel Euroaberturas", charset="UTF-8"'})
+
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 EVOLUTION_API_URL = os.getenv("EVOLUTION_API_URL", "http://127.0.0.1:8085")
 EVOLUTION_API_KEY = os.getenv("EVOLUTION_API_KEY", "")
@@ -44,6 +87,7 @@ WHATSAPP_SOLO_ESCUCHA = os.getenv("WHATSAPP_SOLO_ESCUCHA", "0") == "1"
 
 # Multimedia: se guarda en disco. MEDIA_ANALISIS=1 transcribe audios / describe imagenes con Gemini.
 import base64, uuid, mimetypes
+from datetime import datetime, timedelta
 MEDIA_DIR = os.getenv("MEDIA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "media"))
 MEDIA_ANALISIS = os.getenv("MEDIA_ANALISIS", "0") == "1"
 MEDIA_MAX_BYTES = 25 * 1024 * 1024
@@ -52,8 +96,23 @@ MEDIA_TIPOS = ("imageMessage", "videoMessage", "audioMessage", "documentMessage"
 def _bridge_headers():
     return {"Authorization": f"Bearer {BRIDGE_API_KEY}", "Content-Type": "application/json"}
 
+# Modelo de Gemini configurable desde .env (si Google retira uno, se cambia sin tocar codigo)
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+# Ultimo error de la IA, para verlo desde /api/salud sin entrar al servidor
+ULTIMO_ERROR_IA = {"fecha": None, "detalle": None}
+
+# Texto que ve el cliente del chat web si la IA no puede contestar
+RESPALDO_WEB = os.getenv(
+    "RESPALDO_WEB",
+    "Disculpá, en este momento no puedo responderte. Escribinos por WhatsApp al +54 9 341 362 4798 "
+    "o a contacto@euroaberturas.com y te atendemos (lunes a viernes de 8 a 17 hs).",
+)
+
 def cargar_prompt_sistema():
-    path = "/var/www/dipa/bot_euroaberturas/prompt.txt"
+    path = os.getenv("PROMPT_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt.txt")
+    if not os.path.exists(path):
+        path = "/var/www/dipa/bot_euroaberturas/prompt.txt"
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return f.read()
@@ -185,7 +244,7 @@ def analizar_media_sync(wa_id, mime, datos):
         else:
             return
         r = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=GEMINI_MODEL,
             contents=[types.Content(role="user", parts=[
                 types.Part.from_text(text=pedido),
                 types.Part.from_bytes(data=datos, mime_type=mime)])],
@@ -348,19 +407,26 @@ async def procesar_mensaje_core(
             db.close()
             return None, 0
 
+        # Ultimos 20 mensajes ANTERIORES al actual (antes tomaba los 20 primeros de la charla
+        # y repetia el mensaje actual dos veces)
         cursor.execute(
-            "SELECT rol, texto FROM mensajes WHERE conversacion_id = %s ORDER BY id ASC LIMIT 20",
+            "SELECT rol, texto FROM mensajes WHERE conversacion_id = %s ORDER BY id DESC LIMIT 21",
             (conv_id,)
         )
-        filas_historial = cursor.fetchall()
+        filas_historial = list(reversed(cursor.fetchall()))[:-1]
 
         contenidos = []
         for fila in filas_historial:
+            texto_hist = (fila["texto"] or "").strip()
+            if not texto_hist:
+                continue
             rol_gemini = "user" if fila["rol"] in ["user", "human_operator"] else "model"
+            if not contenidos and rol_gemini == "model":
+                continue  # Gemini espera que la charla empiece con el cliente
             contenidos.append(
                 types.Content(
                     role=rol_gemini,
-                    parts=[types.Part.from_text(text=fila["texto"])]
+                    parts=[types.Part.from_text(text=texto_hist)]
                 )
             )
 
@@ -382,21 +448,28 @@ async def procesar_mensaje_core(
 
         for intento in range(max_reintentos):
             try:
-                response = client.models.generate_content(
-                    model="gemini-2.5-flash",
+                response = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model=GEMINI_MODEL,
                     contents=contenidos,
                     config=types.GenerateContentConfig(
-                        system_instruction=system_prompt, 
+                        system_instruction=system_prompt,
                         temperature=0.3
                     ),
                 )
-                respuesta_bot = response.text
-                break
+                respuesta_bot = (response.text or "").strip() or None
+                if respuesta_bot:
+                    break
+                motivo = getattr(response, "prompt_feedback", None) or getattr(
+                    (response.candidates or [None])[0], "finish_reason", None)
+                raise RuntimeError(f"Gemini devolvio respuesta vacia ({motivo})")
             except Exception as e_api:
+                ULTIMO_ERROR_IA["fecha"] = datetime.now().isoformat(sep=" ", timespec="seconds")
+                ULTIMO_ERROR_IA["detalle"] = f"{type(e_api).__name__}: {e_api}"[:500]
+                print(f"❌ Gemini ({GEMINI_MODEL}) intento {intento + 1}/{max_reintentos} [{session_id}]: {e_api}")
+                respuesta_bot = None
                 if intento < max_reintentos - 1:
                     await asyncio.sleep(2)
-                else:
-                    respuesta_bot = None
 
         if respuesta_bot:
             cursor.execute(
@@ -419,6 +492,27 @@ async def procesar_mensaje_core(
     except Exception as e:
         print(f"❌ Error en procesar_mensaje_core: {str(e)}")
         return None, 0
+
+# --- SALUD (para ver por que no contesta la IA) ---
+@app.get("/api/salud")
+@app.get("/bot_euroaberturas/api/salud")
+async def salud(probar_ia: int = 0):
+    estado = {"modelo": GEMINI_MODEL, "base": None, "ia": None, "ultimo_error_ia": ULTIMO_ERROR_IA,
+              "prompt_cargado": len(cargar_prompt_sistema())}
+    try:
+        db = get_db(); c = db.cursor()
+        c.execute("SELECT COUNT(*) FROM conversaciones")
+        estado["base"] = f"ok ({c.fetchone()[0]} conversaciones)"
+        c.close(); db.close()
+    except Exception as e:
+        estado["base"] = f"error: {e}"
+    if probar_ia:
+        try:
+            r = await asyncio.to_thread(client.models.generate_content, model=GEMINI_MODEL, contents="Respondé solo: ok")
+            estado["ia"] = f"ok: {(r.text or '').strip()[:40]}"
+        except Exception as e:
+            estado["ia"] = f"error: {type(e).__name__}: {e}"[:500]
+    return estado
 
 # --- VISTAS HTML ---
 @app.get("/")
@@ -480,11 +574,14 @@ def cargar_categorias():
 
 def _stats_tiempos(minutos):
     if not minutos:
-        return {"respuestas": 0, "mediana_min": None, "promedio_min": None, "pct_15min": None, "pct_1h": None, "pct_24h": None}
+        return {"respuestas": 0, "mediana_min": None, "promedio_min": None, "p90_min": None, "pct_15min": None, "pct_1h": None, "pct_24h": None}
     n = len(minutos)
+    ordenados = sorted(minutos)
     return {
         "respuestas": n,
         "mediana_min": round(statistics.median(minutos), 1),
+        # p90: 9 de cada 10 respuestas llegaron antes de este tiempo (el promedio lo infla un solo chat olvidado)
+        "p90_min": round(ordenados[min(n - 1, int(0.9 * n))], 1),
         "promedio_min": round(sum(minutos) / n, 1),
         "pct_15min": round(100 * sum(1 for m in minutos if m <= 15) / n, 1),
         "pct_1h": round(100 * sum(1 for m in minutos if m <= 60) / n, 1),
@@ -520,6 +617,10 @@ async def dashboard_datos(dias: int = 30):
         cats["Sin categoría"] = {"conversaciones": 0, "sin_contestar": 0, "tiempos": []}
         sin_contestar = []
         entrantes = salientes = 0
+        por_hora = [0] * 24          # mensajes del cliente por hora del dia
+        por_semana = [0] * 7         # lunes=0 ... domingo=6
+        fuera_horario = 0            # mensajes del cliente fuera de lun-vie 8 a 17
+        primeras = []                # minutos hasta la primera respuesta de cada conversacion
 
         for sid, msgs in sesiones.items():
             pendiente = None  # fecha del primer mensaje del cliente sin contestar
@@ -533,6 +634,10 @@ async def dashboard_datos(dias: int = 30):
                 if m["direccion"] == "entrante":
                     entrantes += 1
                     d["entrantes"] += 1
+                    por_hora[m["fecha"].hour] += 1
+                    por_semana[m["fecha"].weekday()] += 1
+                    if m["fecha"].weekday() >= 5 or not (8 <= m["fecha"].hour < 17):
+                        fuera_horario += 1
                     if pendiente is None and not es_cierre(m["texto"]):
                         pendiente = m["fecha"]
                     ultimo_cliente = m["texto"] or ""
@@ -549,6 +654,8 @@ async def dashboard_datos(dias: int = 30):
 
             if not texto_cliente:
                 continue  # conversacion sin mensajes del cliente en el periodo
+            if tiempos_sesion:
+                primeras.append(tiempos_sesion[0])
             junto = " ".join(texto_cliente)
             asignadas = [n for n, palabras in categorias.items() if any(p in junto for p in palabras)] or ["Sin categoría"]
             for n in asignadas:
@@ -580,6 +687,10 @@ async def dashboard_datos(dias: int = 30):
                 "sin_contestar": len(sin_contestar),
             },
             "tiempos": _stats_tiempos(tiempos_global),
+            "primera_respuesta": _stats_tiempos(primeras),
+            "por_hora": por_hora,
+            "por_semana": por_semana,
+            "fuera_horario": fuera_horario,
             "categorias": [
                 {"nombre": n, "conversaciones": v["conversaciones"], "sin_contestar": v["sin_contestar"], **_stats_tiempos(v["tiempos"])}
                 for n, v in cats.items()
@@ -652,10 +763,10 @@ async def receptor_web_unificado(
         canal_slug="web"
     )
 
-    resp_text = respuesta or "¡Hola! Gracias por comunicarte con Euroaberturas."
+    resp_text = respuesta or RESPALDO_WEB
 
     return {
-        "status": "ok",
+        "status": "ok" if respuesta else "sin_ia",
         "respuesta": resp_text,
         "response": resp_text,
         "texto": resp_text,
