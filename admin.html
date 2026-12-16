@@ -926,7 +926,7 @@
                 const wa = (await res.json()).whatsapp || {};
                 const textoConexion = JSON.stringify(wa.conexion || '');
                 const problemas = [];
-                if (wa.conexion && !/"open"|"connected"|conectad/i.test(textoConexion)) {
+                if (wa.conexion && wa.state !== "open") {
                     problemas.push('WhatsApp no figura conectado (' + textoConexion.slice(0, 120) + ').');
                 }
                 if (wa.horas_sin_entrantes !== null && wa.horas_sin_entrantes >= 12) {
