@@ -91,6 +91,9 @@
 
     <!-- ÁREA PRINCIPAL -->
     <div class="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
+
+        <!-- AVISO: WhatsApp no manda mensajes al panel -->
+        <div id="aviso-whatsapp" class="hidden flex-shrink-0 bg-red-600 text-white text-sm px-3 md:px-6 py-2"></div>
         
         <!-- HEADER SUPERIOR -->
         <header id="header-superior" class="min-h-[3.5rem] border-b border-gray-200 bg-white px-3 md:px-6 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 flex-shrink-0">
@@ -915,10 +918,35 @@
             } catch(e){}
         }
 
+        // Avisa en rojo si WhatsApp se desconecto o hace muchas horas que no entra ningun mensaje
+        async function revisarConexionWhatsApp() {
+            const aviso = document.getElementById('aviso-whatsapp');
+            try {
+                const res = await fetch(`${API_BASE}/salud`);
+                const wa = (await res.json()).whatsapp || {};
+                const textoConexion = JSON.stringify(wa.conexion || '');
+                const problemas = [];
+                if (wa.conexion && !/"open"|"connected"|conectad/i.test(textoConexion)) {
+                    problemas.push('WhatsApp no figura conectado (' + textoConexion.slice(0, 120) + ').');
+                }
+                if (wa.horas_sin_entrantes !== null && wa.horas_sin_entrantes >= 12) {
+                    problemas.push('No entra ningún mensaje de clientes desde ' + wa.ultimo_entrante + ' (' + wa.horas_sin_entrantes + ' h).');
+                }
+                if (problemas.length) {
+                    aviso.textContent = '⚠️ ' + problemas.join(' ') + ' Revisá la conexión en /api/salud.';
+                    aviso.classList.remove('hidden');
+                } else {
+                    aviso.classList.add('hidden');
+                }
+            } catch (e) {}
+        }
+
         cargarChats();
         cargarComboEtiquetas();
         sincronizarEstadoModoWhatsApp();
+        revisarConexionWhatsApp();
         setInterval(cargarChats, 4000);
+        setInterval(revisarConexionWhatsApp, 5 * 60 * 1000);
 
         let _ultimoIdRender = null;
         async function refrescarChatAbierto() {
