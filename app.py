@@ -97,7 +97,7 @@ def _bridge_headers():
     return {"Authorization": f"Bearer {BRIDGE_API_KEY}", "Content-Type": "application/json"}
 
 # Modelo de Gemini configurable desde .env (si Google retira uno, se cambia sin tocar codigo)
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 # Ultimo error de la IA, para verlo desde /api/salud sin entrar al servidor
 ULTIMO_ERROR_IA = {"fecha": None, "detalle": None}
