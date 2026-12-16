@@ -99,6 +99,9 @@ def _bridge_headers():
 # Modelo de Gemini configurable desde .env (si Google retira uno, se cambia sin tocar codigo)
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
+# Ultimo aviso que mando WhatsApp (Evolution/bridge) al webhook, para ver en /api/salud si se corto
+ULTIMO_WEBHOOK = {"fecha": None, "evento": None, "error": None}
+
 # Ultimo error de la IA, para verlo desde /api/salud sin entrar al servidor
 ULTIMO_ERROR_IA = {"fecha": None, "detalle": None}
 
@@ -506,6 +509,28 @@ async def salud(probar_ia: int = 0):
         c.close(); db.close()
     except Exception as e:
         estado["base"] = f"error: {e}"
+    # WhatsApp: cuando entro el ultimo mensaje y si la sesion sigue conectada
+    wa = {"ultimo_aviso_webhook": ULTIMO_WEBHOOK, "ultimo_entrante": None, "horas_sin_entrantes": None,
+          "conexion": None}
+    if not BRIDGE_API_KEY or BRIDGE_API_KEY.strip() in ("-", "x", "xxx"):
+        wa["conexion"] = "BRIDGE_API_KEY vacia o de relleno en .env: el bot no puede hablar con el bridge"
+    else:
+        try:
+            cod, est = await asyncio.wait_for(_bridge("GET", f"/api/instancias/{BRIDGE_INSTANCE}/estado"), 8)
+            wa["conexion"] = est if cod == 200 else f"bridge respondio {cod}: {str(est)[:200]}"
+        except Exception as e:
+            wa["conexion"] = f"error: {type(e).__name__}: {e}"[:300]
+    try:
+        db = get_db(); c = db.cursor()
+        c.execute("""SELECT MAX(fecha), TIMESTAMPDIFF(HOUR, MAX(fecha), NOW()) FROM mensajes_log
+                     WHERE canal='whatsapp' AND direccion='entrante' AND es_grupo=0""")
+        f = c.fetchone()
+        if f and f[0]:
+            wa["ultimo_entrante"] = str(f[0]); wa["horas_sin_entrantes"] = f[1]
+        c.close(); db.close()
+    except Exception as e:
+        wa["ultimo_entrante"] = f"error: {e}"
+    estado["whatsapp"] = wa
     if probar_ia:
         try:
             r = await asyncio.to_thread(client.models.generate_content, model=GEMINI_MODEL, contents="Respondé solo: ok")
@@ -849,6 +874,8 @@ async def webhook_whatsapp(request: Request, background_tasks: BackgroundTasks):
     try:
         data = await request.json()
         event = data.get("event")
+        ULTIMO_WEBHOOK["fecha"] = datetime.now().isoformat(sep=" ", timespec="seconds")
+        ULTIMO_WEBHOOK["evento"] = event
 
         if event in ["messages.upsert", "MESSAGES_UPSERT"]:
             msg_data = data.get("data", {})
@@ -932,6 +959,8 @@ async def webhook_whatsapp(request: Request, background_tasks: BackgroundTasks):
 
         return {"status": "success"}
     except Exception as e:
+        ULTIMO_WEBHOOK["error"] = f"{datetime.now().isoformat(sep=' ', timespec='seconds')} {type(e).__name__}: {e}"[:500]
+        print(f"❌ Webhook WhatsApp: {type(e).__name__}: {e}")
         return {"status": "error", "detalle": str(e)}
 
 # --- CONEXION WHATSAPP VIA BRIDGE ---
