@@ -92,6 +92,29 @@
         </div>
     </div>
 
+    <div id="detalle" class="bg-white border border-gray-200 rounded-xl p-4 shadow-sm scroll-mt-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 class="text-sm font-bold">Conversaciones <span id="detalle-titulo" class="text-gray-500 font-normal"></span></h2>
+            <button id="detalle-limpiar" class="hidden text-xs font-bold text-gray-600 border border-gray-300 rounded-lg px-3 py-1 bg-white hover:bg-gray-100">Ver todas</button>
+        </div>
+        <p class="text-[10px] text-gray-400 mb-2">Hacé clic en cualquier número, tema o barra de arriba para filtrar esta lista. Cada cliente abre su chat en la bandeja.</p>
+        <div class="overflow-x-auto max-h-[480px] overflow-y-auto">
+            <table class="w-full text-xs">
+                <thead class="sticky top-0 bg-white">
+                    <tr class="text-left text-gray-500 border-b">
+                        <th class="py-2 pr-3">Cliente</th>
+                        <th class="py-2 pr-3">Estado</th>
+                        <th class="py-2 pr-3">Inicio</th>
+                        <th class="py-2 pr-3">Último mensaje</th>
+                        <th class="py-2 pr-3 text-right">1ª respuesta</th>
+                        <th class="py-2">Tema</th>
+                    </tr>
+                </thead>
+                <tbody id="tabla-detalle"></tbody>
+            </table>
+        </div>
+    </div>
+
 </div>
 
 <script>
@@ -113,8 +136,8 @@
     }
     function pct(v) { return (v === null || v === undefined) ? '—' : v + '%'; }
 
-    function tarjeta(titulo, valor, extra, rojo) {
-        return `<div class="bg-white border ${rojo ? 'border-red-300' : 'border-gray-200'} rounded-xl p-3 shadow-sm">
+    function tarjeta(titulo, valor, extra, rojo, filtro) {
+        return `<div ${filtro ? `data-filtro="${esc(filtro)}" role="button" tabindex="0" title="Ver estas conversaciones"` : ''} class="bg-white border ${rojo ? 'border-red-300' : 'border-gray-200'} rounded-xl p-3 shadow-sm ${filtro ? 'cursor-pointer hover:border-blue-400 hover:shadow' : ''}">
             <div class="text-[10px] uppercase font-bold text-gray-400">${titulo}</div>
             <div class="text-2xl font-black ${rojo ? 'text-red-600' : 'text-gray-900'}">${valor}</div>
             <div class="text-[10px] text-gray-400">${extra || ''}</div></div>`;
@@ -129,27 +152,28 @@
             const d = await res.json();
             if (d.status !== 'ok') throw new Error(d.detalle || 'Error');
 
+            DATOS = d;
             const t = d.totales, ti = d.tiempos;
             document.getElementById('tarjetas').innerHTML =
-                tarjeta('Conversaciones', t.conversaciones, `${t.mensajes_entrantes} recibidos · ${t.mensajes_salientes} enviados`) +
-                tarjeta('Sin contestar', t.sin_contestar, 'el último mensaje es del cliente', t.sin_contestar > 0) +
-                tarjeta('Primera respuesta', fmtMin(d.primera_respuesta.mediana_min), `mediana · 90% antes de ${fmtMin(d.primera_respuesta.p90_min)}`) +
-                tarjeta('Tiempo mediano', fmtMin(ti.mediana_min), `90% antes de ${fmtMin(ti.p90_min)}`) +
-                tarjeta('Respondido en ≤ 1 h', pct(ti.pct_1h), `${pct(ti.pct_15min)} en ≤ 15 min`) +
-                tarjeta('Fuera de horario', t.mensajes_entrantes ? Math.round(100 * d.fuera_horario / t.mensajes_entrantes) + '%' : '—', `${d.fuera_horario} mensajes fuera de lun-vie 8-17`);
+                tarjeta('Conversaciones', t.conversaciones, `${t.mensajes_entrantes} recibidos · ${t.mensajes_salientes} enviados`, false, 'todas') +
+                tarjeta('Sin contestar', t.sin_contestar, 'el último mensaje es del cliente', t.sin_contestar > 0, 'sin_contestar') +
+                tarjeta('Presupuestos sin seguimiento', t.sin_seguimiento, `Euro escribió último hace ${d.dias_seguimiento}+ días`, t.sin_seguimiento > 0, 'sin_seguimiento') +
+                tarjeta('Primera respuesta', fmtMin(d.primera_respuesta.mediana_min), `mediana · sin contar ${t.saludos_automaticos} saludos automáticos`, false, 'lentas') +
+                tarjeta('Respondido en ≤ 1 h', pct(ti.pct_1h), `${pct(ti.pct_15min)} en ≤ 15 min · 90% antes de ${fmtMin(ti.p90_min)}`, false, 'lentas') +
+                tarjeta('Fuera de horario', t.mensajes_entrantes ? Math.round(100 * d.fuera_horario / t.mensajes_entrantes) + '%' : '—', `${t.conversaciones_fuera_horario} conversaciones empezaron fuera de lun-vie 8-17`, false, 'fuera_horario');
 
             const maxH = Math.max(1, ...d.por_hora);
             document.getElementById('graf-hora').innerHTML = d.por_hora.map((v, h) =>
-                `<div class="flex-1 rounded-t ${h >= 8 && h < 17 ? 'bg-amber-400' : 'bg-gray-300'}" style="height:${Math.round(100 * v / maxH)}%" title="${h} h: ${v} mensajes"></div>`).join('');
+                `<div data-filtro="hora:${h}" role="button" class="flex-1 rounded-t cursor-pointer hover:opacity-70 ${h >= 8 && h < 17 ? 'bg-amber-400' : 'bg-gray-300'}" style="height:${Math.round(100 * v / maxH)}%" title="${h} h: ${v} mensajes. Clic: conversaciones que empezaron a esta hora"></div>`).join('');
             const maxS = Math.max(1, ...d.por_semana);
             document.getElementById('graf-semana').innerHTML = d.por_semana.map((v, i) =>
-                `<div class="flex-1 rounded-t ${i < 5 ? 'bg-amber-400' : 'bg-gray-300'}" style="height:${Math.round(100 * v / maxS)}%" title="${v} mensajes"></div>`).join('');
+                `<div data-filtro="dia:${i}" role="button" class="flex-1 rounded-t cursor-pointer hover:opacity-70 ${i < 5 ? 'bg-amber-400' : 'bg-gray-300'}" style="height:${Math.round(100 * v / maxS)}%" title="${v} mensajes. Clic: conversaciones que empezaron este día"></div>`).join('');
 
             document.getElementById('tabla-temas').innerHTML = d.categorias.map(c => `
-                <tr class="border-b last:border-0">
-                    <td class="py-2 pr-3 font-bold">${esc(c.nombre)}</td>
-                    <td class="py-2 pr-3 text-right">${c.conversaciones}</td>
-                    <td class="py-2 pr-3 text-right ${c.sin_contestar ? 'text-red-600 font-bold' : ''}">${c.sin_contestar}</td>
+                <tr class="border-b last:border-0 hover:bg-gray-50">
+                    <td class="py-2 pr-3 font-bold"><a href="#detalle" data-filtro="tema:${esc(c.nombre)}" class="text-blue-700 hover:underline">${esc(c.nombre)}</a></td>
+                    <td class="py-2 pr-3 text-right"><a href="#detalle" data-filtro="tema:${esc(c.nombre)}" class="hover:underline">${c.conversaciones}</a></td>
+                    <td class="py-2 pr-3 text-right ${c.sin_contestar ? 'text-red-600 font-bold' : ''}">${c.sin_contestar ? `<a href="#detalle" data-filtro="tema_sin:${esc(c.nombre)}" class="hover:underline">${c.sin_contestar}</a>` : 0}</td>
                     <td class="py-2 pr-3 text-right">${fmtMin(c.mediana_min)}</td>
                     <td class="py-2 pr-3 text-right">${fmtMin(c.p90_min)}</td>
                     <td class="py-2 pr-3 text-right">${pct(c.pct_1h)}</td>
@@ -171,11 +195,71 @@
                     <td class="py-2 pr-3">${esc(s.categorias.join(', '))}</td>
                     <td class="py-2 text-gray-600">${esc(s.ultimo_mensaje)}</td>
                 </tr>`).join('') : '<tr><td colspan="4" class="py-4 text-center text-gray-400">Todo contestado 🎉</td></tr>';
+            pintarDetalle();
         } catch (e) {
             err.textContent = 'No se pudieron cargar los datos: ' + e.message;
             err.classList.remove('hidden');
         }
     }
+
+    let DATOS = null, FILTRO = 'todas';
+    const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+    const ESTADOS = {
+        sin_contestar: ['Sin contestar', 'bg-red-100 text-red-700'],
+        sin_seguimiento: ['Sin seguimiento', 'bg-amber-100 text-amber-800'],
+        ok: ['Al día', 'bg-green-100 text-green-700'],
+    };
+
+    function filtrar(lista, f) {
+        const [tipo, valor] = f.includes(':') ? [f.slice(0, f.indexOf(':')), f.slice(f.indexOf(':') + 1)] : [f, ''];
+        switch (tipo) {
+            case 'sin_contestar': return ['sin contestar', lista.filter(c => c.estado === 'sin_contestar')];
+            case 'sin_seguimiento': return ['presupuestos sin seguimiento', lista.filter(c => c.estado === 'sin_seguimiento')];
+            case 'fuera_horario': return ['que empezaron fuera de horario', lista.filter(c => c.fuera_horario)];
+            case 'lentas': return ['ordenadas por la primera respuesta más lenta',
+                lista.filter(c => c.primera_respuesta_min !== null).sort((a, b) => b.primera_respuesta_min - a.primera_respuesta_min)];
+            case 'hora': return [`que empezaron entre las ${valor} y las ${+valor + 1} h`, lista.filter(c => c.hora_inicio === +valor)];
+            case 'dia': return [`que empezaron un ${DIAS[+valor]}`, lista.filter(c => c.dia_inicio === +valor)];
+            case 'tema': return [`sobre ${valor}`, lista.filter(c => c.categorias.includes(valor))];
+            case 'tema_sin': return [`sobre ${valor}, sin contestar`, lista.filter(c => c.categorias.includes(valor) && c.estado === 'sin_contestar')];
+            default: return ['', lista];
+        }
+    }
+
+    function pintarDetalle() {
+        if (!DATOS) return;
+        const [titulo, filas] = filtrar(DATOS.conversaciones || [], FILTRO);
+        document.getElementById('detalle-titulo').textContent = `(${filas.length}${titulo ? ' ' + titulo : ''})`;
+        document.getElementById('detalle-limpiar').classList.toggle('hidden', FILTRO === 'todas');
+        document.getElementById('tabla-detalle').innerHTML = filas.length ? filas.map(c => {
+            const [txt, cls] = ESTADOS[c.estado] || ESTADOS.ok;
+            return `<tr class="border-b last:border-0 align-top hover:bg-gray-50">
+                <td class="py-2 pr-3"><a href="admin.html?chat=${encodeURIComponent(c.session_id)}" target="_blank" rel="noopener" class="font-bold text-blue-700 hover:underline">${esc(c.nombre || c.session_id)}</a><div class="text-[10px] text-gray-400">${esc(c.session_id)}</div></td>
+                <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${cls}">${txt}</span></td>
+                <td class="py-2 pr-3 whitespace-nowrap">${esc(c.inicio || '—')}</td>
+                <td class="py-2 pr-3"><div class="whitespace-nowrap">${esc(c.ultimo)} · ${c.ultimo_de === 'euro' ? 'Euro' : 'cliente'}</div><div class="text-gray-500">${esc(c.ultimo_mensaje)}</div></td>
+                <td class="py-2 pr-3 text-right whitespace-nowrap">${fmtMin(c.primera_respuesta_min)}</td>
+                <td class="py-2">${esc(c.categorias.join(', '))}</td>
+            </tr>`;
+        }).join('') : '<tr><td colspan="6" class="py-4 text-center text-gray-400">No hay conversaciones con este filtro</td></tr>';
+    }
+
+    function elegirFiltro(f) {
+        FILTRO = f || 'todas';
+        pintarDetalle();
+        document.getElementById('detalle').scrollIntoView({behavior: 'smooth'});
+    }
+    document.addEventListener('click', e => {
+        const el = e.target.closest('[data-filtro]');
+        if (!el) return;
+        e.preventDefault();
+        elegirFiltro(el.dataset.filtro);
+    });
+    document.addEventListener('keydown', e => {
+        const el = e.target.closest && e.target.closest('[data-filtro]');
+        if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); elegirFiltro(el.dataset.filtro); }
+    });
+    document.getElementById('detalle-limpiar').addEventListener('click', () => elegirFiltro('todas'));
 
     document.getElementById('dias').addEventListener('change', cargar);
     cargar();

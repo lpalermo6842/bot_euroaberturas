@@ -14,7 +14,7 @@ import mysql.connector
 import httpx
 import requests
 
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 app = FastAPI(title="Motor Central IA - Euroaberturas")
 client = genai.Client()
@@ -562,6 +562,18 @@ def es_cierre(texto):
         return True  # solo emojis o signos (👍, ...)
     return len(palabras) <= 6 and all(p in _PALABRAS_CIERRE for p in palabras)
 
+_SALUDOS_AUTO = [_normalizar(x).strip() for x in os.getenv(
+    "SALUDOS_AUTOMATICOS", "gracias por comunicarte|nuestro horario de atencion").split("|") if x.strip()]
+DIAS_SEGUIMIENTO = int(os.getenv("DIAS_SEGUIMIENTO", "7"))
+
+def es_saludo_auto(texto):
+    """True si el mensaje saliente es el saludo automatico de WhatsApp Business (no cuenta como respuesta)."""
+    t = _normalizar(texto)
+    return any(x in t for x in _SALUDOS_AUTO)
+
+def _fuera_de_horario(f):
+    return f.weekday() >= 5 or not (8 <= f.hour < 17)
+
 def cargar_categorias():
     ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "categorias.json")
     try:
@@ -616,6 +628,8 @@ async def dashboard_datos(dias: int = 30):
         cats = {n: {"conversaciones": 0, "sin_contestar": 0, "tiempos": []} for n in categorias}
         cats["Sin categoría"] = {"conversaciones": 0, "sin_contestar": 0, "tiempos": []}
         sin_contestar = []
+        lista = []                   # una fila por conversacion, para hacer clic desde el tablero
+        saludos_auto = 0
         entrantes = salientes = 0
         por_hora = [0] * 24          # mensajes del cliente por hora del dia
         por_semana = [0] * 7         # lunes=0 ... domingo=6
@@ -628,6 +642,7 @@ async def dashboard_datos(dias: int = 30):
             nombre = None
             texto_cliente = []
             tiempos_sesion = []
+            inicio = None
             for m in msgs:
                 dia = m["fecha"].strftime("%Y-%m-%d")
                 d = por_dia.setdefault(dia, {"entrantes": 0, "salientes": 0})
@@ -636,8 +651,10 @@ async def dashboard_datos(dias: int = 30):
                     d["entrantes"] += 1
                     por_hora[m["fecha"].hour] += 1
                     por_semana[m["fecha"].weekday()] += 1
-                    if m["fecha"].weekday() >= 5 or not (8 <= m["fecha"].hour < 17):
+                    if _fuera_de_horario(m["fecha"]):
                         fuera_horario += 1
+                    if inicio is None:
+                        inicio = m["fecha"]
                     if pendiente is None and not es_cierre(m["texto"]):
                         pendiente = m["fecha"]
                     ultimo_cliente = m["texto"] or ""
@@ -647,6 +664,9 @@ async def dashboard_datos(dias: int = 30):
                 else:
                     salientes += 1
                     d["salientes"] += 1
+                    if es_saludo_auto(m["texto"]):
+                        saludos_auto += 1
+                        continue  # el saludo automatico no es una respuesta
                     if pendiente is not None:
                         minutos = (m["fecha"] - pendiente).total_seconds() / 60
                         tiempos_sesion.append(minutos)
@@ -664,6 +684,28 @@ async def dashboard_datos(dias: int = 30):
                 if pendiente is not None:
                     cats[n]["sin_contestar"] += 1
             tiempos_global.extend(tiempos_sesion)
+            ultimo = msgs[-1]
+            ultimo_de_euro = ultimo["direccion"] != "entrante"
+            if pendiente is not None:
+                estado = "sin_contestar"
+            elif ultimo_de_euro and "Presupuestos" in asignadas and (ahora - ultimo["fecha"]).days >= DIAS_SEGUIMIENTO:
+                estado = "sin_seguimiento"
+            else:
+                estado = "ok"
+            lista.append({
+                "session_id": sid,
+                "nombre": nombre,
+                "inicio": inicio.isoformat(sep=" ", timespec="minutes") if inicio else None,
+                "ultimo": ultimo["fecha"].isoformat(sep=" ", timespec="minutes"),
+                "ultimo_de": "euro" if ultimo_de_euro else "cliente",
+                "estado": estado,
+                "categorias": asignadas,
+                "primera_respuesta_min": round(tiempos_sesion[0], 1) if tiempos_sesion else None,
+                "fuera_horario": bool(inicio and _fuera_de_horario(inicio)),
+                "hora_inicio": inicio.hour if inicio else None,
+                "dia_inicio": inicio.weekday() if inicio else None,
+                "ultimo_mensaje": (ultimo_cliente or "")[:120],
+            })
             if pendiente is not None:
                 sin_contestar.append({
                     "session_id": sid,
@@ -685,7 +727,11 @@ async def dashboard_datos(dias: int = 30):
                 "mensajes_entrantes": entrantes,
                 "mensajes_salientes": salientes,
                 "sin_contestar": len(sin_contestar),
+                "sin_seguimiento": sum(1 for x in lista if x["estado"] == "sin_seguimiento"),
+                "saludos_automaticos": saludos_auto,
+                "conversaciones_fuera_horario": sum(1 for x in lista if x["fuera_horario"]),
             },
+            "dias_seguimiento": DIAS_SEGUIMIENTO,
             "tiempos": _stats_tiempos(tiempos_global),
             "primera_respuesta": _stats_tiempos(primeras),
             "por_hora": por_hora,
@@ -697,6 +743,7 @@ async def dashboard_datos(dias: int = 30):
             ],
             "por_dia": [{"dia": k, **v} for k, v in sorted(por_dia.items())],
             "sin_contestar": sin_contestar[:100],
+            "conversaciones": sorted(lista, key=lambda x: x["ultimo"], reverse=True)[:3000],
         }
     except Exception as e:
         return {"status": "error", "detalle": str(e)}
