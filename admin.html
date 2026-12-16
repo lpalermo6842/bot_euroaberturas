@@ -11,24 +11,33 @@
         ::-webkit-scrollbar { width: 5px; height: 5px; }
         ::-webkit-scrollbar-track { background: #f1f5f9; }
         ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        body { height: 100vh; height: 100dvh; }
+        #chat-input-container { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+        @media (max-width: 767px) {
+            /* iOS agranda la página si un campo tiene letra menor a 16px */
+            #msg-input, #input-buscar, #nuevo-num-whatsapp, #nuevo-texto-whatsapp { font-size: 16px; }
+        }
     </style>
 </head>
-<body class="bg-[#F9FAFB] text-gray-800 font-sans text-sm h-screen flex flex-col md:flex-row overflow-hidden">
+<body class="bg-[#F9FAFB] text-gray-800 font-sans text-sm flex flex-row overflow-hidden">
+
+    <!-- FONDO OSCURO DETRÁS DEL MENÚ EN CELULAR (tocar afuera cierra) -->
+    <div id="sidebar-overlay" onclick="toggleMobileSidebar(false)" class="hidden fixed inset-0 bg-black/40 z-30 md:hidden"></div>
 
     <!-- SIDEBAR / MENÚ IZQUIERDO -->
-    <aside id="sidebar" class="w-full md:w-64 border-r border-gray-200 bg-white flex flex-col justify-between h-auto md:h-full flex-shrink-0 z-40">
+    <aside id="sidebar" class="fixed inset-y-0 left-0 w-72 max-w-[85vw] -translate-x-full transition-transform duration-200 shadow-xl md:shadow-none md:static md:translate-x-0 md:w-64 border-r border-gray-200 bg-white flex flex-col justify-between h-full flex-shrink-0 z-40">
         <div class="overflow-y-auto px-4 py-3">
             <div class="flex items-center justify-between mb-4 md:mb-6 px-2">
                 <span class="text-2xl font-black tracking-tight text-black">
                     D<span class="text-[#E50914]">I</span>PA <span class="text-xs font-normal text-gray-400">ERP</span>
                 </span>
-                <button onclick="toggleMobileSidebar()" class="md:hidden text-gray-600">
+                <button onclick="toggleMobileSidebar(false)" class="md:hidden text-gray-600 p-1" aria-label="Cerrar menú">
                     <span class="material-symbols-outlined">close</span>
                 </button>
             </div>
 
             <!-- BOTÓN NUEVO MENSAJE -->
-            <button onclick="abrirModalNuevo()" class="w-full mb-4 bg-[#E50914] hover:bg-red-700 text-white font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 shadow-sm transition text-xs">
+            <button onclick="toggleMobileSidebar(false); abrirModalNuevo()" class="w-full mb-4 bg-[#E50914] hover:bg-red-700 text-white font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 shadow-sm transition text-xs">
                 <span class="material-symbols-outlined">add_comment</span>
                 <span>+ Nuevo Mensaje</span>
             </button>
@@ -81,18 +90,18 @@
     </aside>
 
     <!-- ÁREA PRINCIPAL -->
-    <div class="flex-1 flex flex-col h-full overflow-hidden">
+    <div class="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
         
         <!-- HEADER SUPERIOR -->
-        <header class="h-14 border-b border-gray-200 bg-white px-4 md:px-6 flex items-center justify-between flex-shrink-0">
-            <div class="flex items-center gap-3">
-                <button onclick="toggleMobileSidebar()" class="md:hidden text-gray-700">
+        <header id="header-superior" class="min-h-[3.5rem] border-b border-gray-200 bg-white px-3 md:px-6 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 flex-shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+                <button onclick="toggleMobileSidebar(true)" class="md:hidden text-gray-700 p-1 -ml-1" aria-label="Abrir menú">
                     <span class="material-symbols-outlined">menu</span>
                 </button>
-                <h1 id="titulo-pagina" class="text-base md:text-lg font-bold text-gray-900">Bandeja de Entrada</h1>
+                <h1 id="titulo-pagina" class="text-base md:text-lg font-bold text-gray-900 truncate">Bandeja de Entrada</h1>
             </div>
             
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-2 md:gap-3 flex-shrink-0">
                 <div class="flex items-center gap-1 border border-red-200 bg-red-50/50 px-2 py-1 rounded-lg">
                     <span class="text-[10px] md:text-xs font-semibold text-gray-700 hidden sm:inline">IA:</span>
                     <select id="globalModoSelect" onchange="cambiarModoGlobalWhatsApp(this.value)" class="bg-white border border-red-300 text-red-700 text-[10px] md:text-xs font-bold rounded px-1.5 py-0.5 outline-none">
@@ -137,43 +146,43 @@
                     </div>
                 </div>
 
-                <div id="columna-chat-activo" class="hidden md:flex flex-1 bg-[#F9FAFB] flex-col h-full overflow-hidden w-full">
+                <div id="columna-chat-activo" class="hidden md:flex flex-1 min-w-0 bg-[#F9FAFB] flex-col h-full overflow-hidden w-full">
                     <div id="chat-header-active" class="hidden border-b border-gray-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2 flex-shrink-0">
-                        <div class="flex items-center gap-2">
-                            <button onclick="volverAListaMobile()" class="md:hidden text-gray-600 mr-1">
+                        <div class="flex items-center gap-2 min-w-[11rem] flex-1">
+                            <button onclick="volverAListaMobile()" class="md:hidden text-gray-600 p-1 -ml-1" aria-label="Volver a la lista">
                                 <span class="material-symbols-outlined">arrow_back</span>
                             </button>
-                            <span class="material-symbols-outlined text-gray-500">account_circle</span>
-                            <div>
-                                <input type="text" id="input-nombre-cliente" onchange="guardarDatosChat()" placeholder="Asignar Nombre..." class="font-bold text-xs text-gray-900 border-b border-gray-200 focus:border-red-500 outline-none px-1 py-0.5" />
-                                <div id="active-user-title" class="text-[10px] text-gray-400 px-1">-</div>
+                            <span class="material-symbols-outlined text-gray-500 flex-shrink-0">account_circle</span>
+                            <div class="min-w-0 flex-1">
+                                <input type="text" id="input-nombre-cliente" onchange="guardarDatosChat()" placeholder="Asignar Nombre..." class="w-full font-bold text-xs text-gray-900 border-b border-gray-200 focus:border-red-500 outline-none px-1 py-0.5" />
+                                <div id="active-user-title" class="text-[10px] text-gray-400 px-1 truncate">-</div>
                             </div>
                         </div>
 
-                        <div class="flex items-center gap-2">
+                        <div class="w-full md:w-auto grid grid-cols-2 md:flex md:items-center gap-2">
                             <!-- SELECTOR Y CAMPO DE ETIQUETAS MEJORADO -->
-                            <div class="flex items-center gap-1">
-                                <select id="select-etiqueta-rapida" onchange="agregarEtiquetaSeleccionada(this.value)" class="text-xs border border-gray-300 rounded px-1.5 py-1 outline-none bg-white font-medium text-gray-700">
+                            <div class="col-span-2 md:col-span-1 flex items-center gap-1">
+                                <select id="select-etiqueta-rapida" onchange="agregarEtiquetaSeleccionada(this.value)" class="flex-1 md:flex-none min-w-0 text-xs border border-gray-300 rounded px-1.5 py-1 outline-none bg-white font-medium text-gray-700">
                                     <option value="">+ Etiqueta</option>
                                 </select>
-                                <input type="text" id="input-etiquetas" onblur="guardarDatosChat()" placeholder="Etiquetas..." class="text-xs border border-gray-200 rounded px-2 py-1 outline-none w-24 md:w-32 focus:ring-1 focus:ring-red-500" />
+                                <input type="text" id="input-etiquetas" onblur="guardarDatosChat()" placeholder="Etiquetas..." class="flex-1 md:flex-none min-w-0 text-xs border border-gray-200 rounded px-2 py-1 outline-none md:w-32 focus:ring-1 focus:ring-red-500" />
                             </div>
 
-                            <select id="select-estado-atencion" onchange="guardarDatosChat()" class="text-xs font-bold border border-gray-300 rounded px-2 py-1 outline-none">
+                            <select id="select-estado-atencion" onchange="guardarDatosChat()" class="min-w-0 text-xs font-bold border border-gray-300 rounded px-2 py-1 outline-none">
                                 <option value="nuevo">🔴 Nuevo</option>
                                 <option value="progreso">🟡 En progreso</option>
                                 <option value="espera">🟠 En espera</option>
                                 <option value="cerrado">🟢 Cerrado</option>
                             </select>
 
-                            <select id="botModeSelect" onchange="cambiarEstadoBot(this.value)" class="text-xs font-bold border border-gray-300 rounded px-2 py-1 outline-none bg-gray-50">
+                            <select id="botModeSelect" onchange="cambiarEstadoBot(this.value)" class="min-w-0 text-xs font-bold border border-gray-300 rounded px-2 py-1 outline-none bg-gray-50">
                                 <option value="activo">🤖 IA Activa</option>
                                 <option value="humano">👤 Control Humano</option>
                             </select>
                         </div>
                     </div>
 
-                    <div id="chat-feed" class="flex-1 overflow-y-auto p-4 space-y-3 flex flex-col">
+                    <div id="chat-feed" class="flex-1 min-h-0 overflow-y-auto p-3 md:p-4 space-y-3 flex flex-col">
                         <div class="m-auto text-center text-gray-400">
                             <span class="material-symbols-outlined text-4xl text-[#E50914] mb-2">chat_bubble_outline</span>
                             <h2 class="text-sm font-bold text-gray-700">Seleccioná una conversación</h2>
@@ -182,7 +191,7 @@
                     </div>
 
                     <!-- CAJA DE TEXTO Y ATAJOS -->
-                    <div id="chat-input-container" class="hidden p-3 bg-white border-t border-gray-200 flex gap-2 relative">
+                    <div id="chat-input-container" class="hidden flex-shrink-0 p-2 md:p-3 bg-white border-t border-gray-200 flex items-center gap-2 relative">
                         <div class="relative">
                             <button onclick="toggleMenuRespuestas()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold px-3 py-2 rounded-lg text-xs flex items-center transition" title="Respuestas Rápidas">
                                 ⚡
@@ -190,10 +199,10 @@
                             <div id="dropdown-respuestas" class="hidden absolute bottom-12 left-0 bg-white border border-gray-200 rounded-lg shadow-xl w-64 p-2 z-50 max-h-48 overflow-y-auto space-y-1"></div>
                         </div>
 
-                        <input type="text" id="msg-input" onkeypress="if(event.key==='Enter') enviarMensaje()" placeholder="Escribí un mensaje..." class="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-red-500 focus:outline-none" />
+                        <input type="text" id="msg-input" onkeypress="if(event.key==='Enter') enviarMensaje()" placeholder="Escribí un mensaje..." class="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-red-500 focus:outline-none" />
                         
-                        <button onclick="enviarMensaje()" class="bg-[#E50914] hover:bg-red-700 text-white font-bold px-4 py-2 rounded-lg text-xs transition flex items-center gap-1">
-                            <span>Enviar</span>
+                        <button onclick="enviarMensaje()" class="flex-shrink-0 bg-[#E50914] hover:bg-red-700 text-white font-bold px-3 md:px-4 py-2 rounded-lg text-xs transition flex items-center gap-1" aria-label="Enviar">
+                            <span class="hidden sm:inline">Enviar</span>
                             <span class="material-symbols-outlined text-sm">send</span>
                         </button>
                     </div>
@@ -201,24 +210,24 @@
             </div>
 
             <!-- VISTA RESPUESTAS RÁPIDAS -->
-            <div id="vista-respuestas" class="vista-seccion hidden p-6 space-y-4 overflow-y-auto h-full">
+            <div id="vista-respuestas" class="vista-seccion hidden p-4 md:p-6 space-y-4 overflow-y-auto h-full">
                 <div class="flex justify-between items-center">
                     <div><h2 class="text-xl font-bold">⚡ Respuestas Rápidas</h2><p class="text-xs text-gray-500">Atajos de teclado para operadores (/ubi, /catalogo).</p></div>
                 </div>
                 <div class="bg-white border p-4 rounded-xl space-y-3 shadow-sm max-w-2xl">
                     <h3 class="font-bold text-xs text-gray-700">Agregar Nueva Respuesta</h3>
-                    <div class="grid grid-cols-3 gap-2">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input type="text" id="rr-atajo" placeholder="/atajo (ej: /ubi)" class="border p-2 rounded text-xs" />
                         <input type="text" id="rr-descripcion" placeholder="Descripción corta" class="border p-2 rounded text-xs" />
                         <button onclick="crearRespuestaRapida()" class="bg-[#E50914] text-white font-bold px-3 py-2 rounded text-xs">+ Guardar</button>
                     </div>
                     <textarea id="rr-texto" placeholder="Texto completo a responder..." class="w-full border p-2 rounded text-xs h-20"></textarea>
                 </div>
-                <div id="lista-respuestas-rapidas" class="grid grid-cols-2 gap-4 max-w-4xl"></div>
+                <div id="lista-respuestas-rapidas" class="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-4xl"></div>
             </div>
 
             <!-- VISTA ETIQUETAS -->
-            <div id="vista-etiquetas" class="vista-seccion hidden p-6 space-y-4 overflow-y-auto h-full">
+            <div id="vista-etiquetas" class="vista-seccion hidden p-4 md:p-6 space-y-4 overflow-y-auto h-full">
                 <div class="flex justify-between items-center">
                     <div><h2 class="text-xl font-bold">🏷️ Administración de Etiquetas</h2><p class="text-xs text-gray-500">Categorización visual de clientes.</p></div>
                 </div>
@@ -234,13 +243,13 @@
             </div>
 
             <!-- VISTA DEPARTAMENTOS -->
-            <div id="vista-departamentos" class="vista-seccion hidden p-6 space-y-4 overflow-y-auto h-full">
+            <div id="vista-departamentos" class="vista-seccion hidden p-4 md:p-6 space-y-4 overflow-y-auto h-full">
                 <div class="flex justify-between items-center">
                     <div><h2 class="text-xl font-bold">🏢 Departamentos / Colas</h2><p class="text-xs text-gray-500">Organización de áreas de atención.</p></div>
                 </div>
                 <div class="bg-white border p-4 rounded-xl space-y-3 shadow-sm max-w-xl">
                     <h3 class="font-bold text-xs text-gray-700">Agregar Departamento</h3>
-                    <div class="grid grid-cols-3 gap-2">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input type="text" id="dep-nombre" placeholder="Nombre (ej: Ventas)" class="border p-2 rounded text-xs" />
                         <input type="text" id="dep-codigo" placeholder="Código (ej: ventas)" class="border p-2 rounded text-xs" />
                         <button onclick="crearDepartamento()" class="bg-[#E50914] text-white font-bold px-3 py-2 rounded text-xs">+ Crear</button>
@@ -250,7 +259,7 @@
             </div>
 
             <!-- VISTA FLUJOS AUTOMÁTICOS COMPLETA -->
-            <div id="vista-flujos" class="vista-seccion hidden p-6 space-y-6 overflow-y-auto h-full max-w-4xl">
+            <div id="vista-flujos" class="vista-seccion hidden p-4 md:p-6 space-y-6 overflow-y-auto h-full max-w-4xl">
                 <div><h2 class="text-xl font-bold">⌛ Automatización de Flujos y Horarios</h2><p class="text-xs text-gray-500">Configuración comercial para fuera de horario e inactividad.</p></div>
                 
                 <!-- HORARIOS COMERCIALES -->
@@ -310,7 +319,7 @@
             </div>
 
             <!-- VISTA CONTROL DE CANALES -->
-            <div id="vista-canales" class="vista-seccion hidden p-6 space-y-6 overflow-y-auto h-full">
+            <div id="vista-canales" class="vista-seccion hidden p-4 md:p-6 space-y-6 overflow-y-auto h-full">
                 <div><h2 class="text-xl font-bold">📡 Centro de Control de Canales</h2><p class="text-xs text-gray-500">Configuración de IA por canal.</p></div>
                 <div id="grid-canales" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
 
@@ -374,11 +383,19 @@
             'canales': { id: 'vista-canales', btn: 'btn-canales', titulo: 'Control de Canales' }
         };
 
-        function toggleMobileSidebar() {
-            document.getElementById('sidebar').classList.toggle('hidden');
+        // Menú lateral en celular: se abre con la hamburguesa y se cierra con la X,
+        // tocando afuera o eligiendo una opción. En pantallas grandes siempre está visible.
+        function toggleMobileSidebar(abrir) {
+            const sb = document.getElementById('sidebar');
+            const ov = document.getElementById('sidebar-overlay');
+            if (typeof abrir !== 'boolean') abrir = sb.classList.contains('-translate-x-full');
+            sb.classList.toggle('-translate-x-full', !abrir);
+            ov.classList.toggle('hidden', !abrir);
         }
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMobileSidebar(false); });
 
         function cambiarVista(clave) {
+            toggleMobileSidebar(false);
             document.querySelectorAll('.vista-seccion').forEach(el => el.classList.add('hidden'));
             document.querySelectorAll('.nav-btn').forEach(btn => {
                 btn.classList.remove('bg-red-50', 'text-[#E50914]', 'font-medium');
@@ -573,6 +590,12 @@
             document.getElementById('columna-lista-chats').classList.add('hidden', 'md:flex');
             document.getElementById('columna-chat-activo').classList.remove('hidden');
             document.getElementById('columna-chat-activo').classList.add('flex');
+            // En celular el chat ocupa toda la pantalla: se oculta el encabezado general
+            // y el botón "atrás" del teléfono vuelve a la lista.
+            document.getElementById('header-superior').classList.add('hidden', 'md:flex');
+            if (window.matchMedia('(max-width: 767px)').matches && !(history.state && history.state.chat)) {
+                history.pushState({ chat: sessionId }, '');
+            }
 
             const chatActual = chatsCargados.find(c => c.session_id === sessionId);
             if (chatActual) {
@@ -596,11 +619,17 @@
             } catch(e){}
         }
 
-        function volverAListaMobile() {
+        function volverAListaMobile(desdeHistorial) {
+            if (!desdeHistorial && history.state && history.state.chat) { history.back(); return; }
+            document.getElementById('header-superior').classList.remove('hidden');
             document.getElementById('columna-lista-chats').classList.remove('hidden');
             document.getElementById('columna-chat-activo').classList.add('hidden');
             document.getElementById('columna-chat-activo').classList.remove('flex');
         }
+
+        window.addEventListener('popstate', () => {
+            if (!(history.state && history.state.chat)) volverAListaMobile(true);
+        });
 
         async function cargarComboEtiquetas() {
             try {
