@@ -496,6 +496,104 @@ async def procesar_mensaje_core(
         print(f"❌ Error en procesar_mensaje_core: {str(e)}")
         return None, 0
 
+# --- ESTADO DE WHATSAPP Y ALERTA POR TELEGRAM ---
+# Si WhatsApp se desvincula (state "close") el bot deja de recibir mensajes sin que nadie se entere.
+# Con TELEGRAM_ALERTA_CHAT_ID en .env, el bot avisa por Telegram cuando pasa eso y cuando vuelve.
+TELEGRAM_ALERTA_TOKEN = os.getenv("TELEGRAM_ALERTA_TOKEN", "") or os.getenv("TELEGRAM_TOKEN", "")
+TELEGRAM_ALERTA_CHAT_ID = os.getenv("TELEGRAM_ALERTA_CHAT_ID", "")
+ALERTA_CADA_MIN = int(os.getenv("ALERTA_CADA_MIN", "5"))
+ALERTA_HORAS_SIN_MENSAJES = int(os.getenv("ALERTA_HORAS_SIN_MENSAJES", "12"))
+ALERTA_REPETIR_HORAS = 6
+
+def _buscar_state(d):
+    """Saca el 'state' (open, close, connecting) de la respuesta del bridge/Evolution."""
+    if isinstance(d, dict):
+        if isinstance(d.get("state"), str):
+            return d["state"]
+        for v in d.values():
+            r = _buscar_state(v)
+            if r:
+                return r
+    return None
+
+async def estado_whatsapp():
+    wa = {"conexion": None, "state": None, "ultimo_aviso_webhook": ULTIMO_WEBHOOK,
+          "ultimo_entrante": None, "horas_sin_entrantes": None}
+    if not BRIDGE_API_KEY or BRIDGE_API_KEY.strip() in ("-", "x", "xxx"):
+        wa["conexion"] = "BRIDGE_API_KEY vacia o de relleno en .env: el bot no puede hablar con el bridge"
+    else:
+        try:
+            cod, est = await asyncio.wait_for(_bridge("GET", f"/api/instancias/{BRIDGE_INSTANCE}/estado"), 8)
+            wa["conexion"] = est if cod == 200 else f"bridge respondio {cod}: {str(est)[:200]}"
+            wa["state"] = _buscar_state(est) if cod == 200 else None
+        except Exception as e:
+            wa["conexion"] = f"error: {type(e).__name__}: {e}"[:300]
+    try:
+        db = get_db(); c = db.cursor()
+        c.execute("""SELECT MAX(fecha), TIMESTAMPDIFF(HOUR, MAX(fecha), NOW()) FROM mensajes_log
+                     WHERE canal='whatsapp' AND direccion='entrante' AND es_grupo=0""")
+        f = c.fetchone()
+        if f and f[0]:
+            wa["ultimo_entrante"] = str(f[0]); wa["horas_sin_entrantes"] = f[1]
+        c.close(); db.close()
+    except Exception as e:
+        wa["ultimo_entrante"] = f"error: {e}"
+    return wa
+
+async def enviar_alerta_telegram(texto: str):
+    if not (TELEGRAM_ALERTA_TOKEN and TELEGRAM_ALERTA_CHAT_ID):
+        print(f"⚠️ Alerta (sin Telegram configurado): {texto}")
+        return
+    try:
+        async with httpx.AsyncClient() as http_client:
+            await http_client.post(
+                f"https://api.telegram.org/bot{TELEGRAM_ALERTA_TOKEN}/sendMessage",
+                json={"chat_id": TELEGRAM_ALERTA_CHAT_ID, "text": texto}, timeout=15.0)
+    except Exception as e:
+        print(f"❌ No se pudo mandar la alerta por Telegram: {e}")
+
+_ALERTA = {"caido_desde": None, "ultimo_aviso_caido": None, "ultimo_aviso_silencio": None}
+
+async def vigilar_whatsapp():
+    await asyncio.sleep(60)  # dejar arrancar al bridge
+    while True:
+        try:
+            wa = await estado_whatsapp()
+            ahora = datetime.now()
+            conectado = wa["state"] == "open"
+            if not conectado:
+                if _ALERTA["caido_desde"] is None:
+                    _ALERTA["caido_desde"] = ahora
+                ultimo = _ALERTA["ultimo_aviso_caido"]
+                if ultimo is None or ahora - ultimo >= timedelta(hours=ALERTA_REPETIR_HORAS):
+                    detalle = wa["state"] or str(wa["conexion"])[:150]
+                    await enviar_alerta_telegram(
+                        f"⚠️ El WhatsApp de ventas de Euro Aberturas está desconectado ({detalle}). "
+                        f"No entran mensajes al bot. Volvé a vincularlo con el QR (qr.html).")
+                    _ALERTA["ultimo_aviso_caido"] = ahora
+            else:
+                if _ALERTA["ultimo_aviso_caido"] is not None:
+                    await enviar_alerta_telegram("✅ El WhatsApp de ventas de Euro Aberturas volvió a conectarse.")
+                    _ALERTA["ultimo_aviso_silencio"] = ahora  # no avisar del silencio recien reconectado
+                _ALERTA["caido_desde"] = None
+                _ALERTA["ultimo_aviso_caido"] = None
+                horas = wa["horas_sin_entrantes"]
+                ult = _ALERTA["ultimo_aviso_silencio"]
+                if (isinstance(horas, int) and horas >= ALERTA_HORAS_SIN_MENSAJES
+                        and (ult is None or ahora - ult >= timedelta(hours=ALERTA_HORAS_SIN_MENSAJES))):
+                    await enviar_alerta_telegram(
+                        f"⚠️ WhatsApp de Euro figura conectado pero no entra ningún mensaje de clientes hace {horas} h "
+                        f"(último: {wa['ultimo_entrante']}). Si no es fin de semana, revisá el webhook.")
+                    _ALERTA["ultimo_aviso_silencio"] = ahora
+        except Exception as e:
+            print(f"❌ vigilar_whatsapp: {e}")
+        await asyncio.sleep(max(ALERTA_CADA_MIN, 1) * 60)
+
+@app.on_event("startup")
+async def iniciar_vigilancia():
+    if ALERTA_CADA_MIN > 0:
+        asyncio.create_task(vigilar_whatsapp())
+
 # --- SALUD (para ver por que no contesta la IA) ---
 @app.get("/api/salud")
 @app.get("/bot_euroaberturas/api/salud")
@@ -509,28 +607,7 @@ async def salud(probar_ia: int = 0):
         c.close(); db.close()
     except Exception as e:
         estado["base"] = f"error: {e}"
-    # WhatsApp: cuando entro el ultimo mensaje y si la sesion sigue conectada
-    wa = {"ultimo_aviso_webhook": ULTIMO_WEBHOOK, "ultimo_entrante": None, "horas_sin_entrantes": None,
-          "conexion": None}
-    if not BRIDGE_API_KEY or BRIDGE_API_KEY.strip() in ("-", "x", "xxx"):
-        wa["conexion"] = "BRIDGE_API_KEY vacia o de relleno en .env: el bot no puede hablar con el bridge"
-    else:
-        try:
-            cod, est = await asyncio.wait_for(_bridge("GET", f"/api/instancias/{BRIDGE_INSTANCE}/estado"), 8)
-            wa["conexion"] = est if cod == 200 else f"bridge respondio {cod}: {str(est)[:200]}"
-        except Exception as e:
-            wa["conexion"] = f"error: {type(e).__name__}: {e}"[:300]
-    try:
-        db = get_db(); c = db.cursor()
-        c.execute("""SELECT MAX(fecha), TIMESTAMPDIFF(HOUR, MAX(fecha), NOW()) FROM mensajes_log
-                     WHERE canal='whatsapp' AND direccion='entrante' AND es_grupo=0""")
-        f = c.fetchone()
-        if f and f[0]:
-            wa["ultimo_entrante"] = str(f[0]); wa["horas_sin_entrantes"] = f[1]
-        c.close(); db.close()
-    except Exception as e:
-        wa["ultimo_entrante"] = f"error: {e}"
-    estado["whatsapp"] = wa
+    estado["whatsapp"] = await estado_whatsapp()
     if probar_ia:
         try:
             r = await asyncio.to_thread(client.models.generate_content, model=GEMINI_MODEL, contents="Respondé solo: ok")
